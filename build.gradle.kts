@@ -194,6 +194,8 @@ dependencies {
     }
     runtimeOnly("curse.maven:create-328085:7963363") // Create 6.0.10
     runtimeOnly("curse.maven:create-aeronautics-676721:8763471") // Aeronautics 1.3.2
+
+//    implementation("curse.maven:accelerated-rendering-1314021:8448200")
 }
 
 java {
