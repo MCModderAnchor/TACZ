@@ -1,6 +1,5 @@
 package com.tacz.guns.resource.manager;
 
-import com.google.common.collect.Maps;
 import com.google.gson.JsonParseException;
 import com.tacz.guns.GunMod;
 import com.tacz.guns.api.vmlib.LuaLibrary;
@@ -15,99 +14,103 @@ import org.apache.logging.log4j.MarkerManager;
 import org.jetbrains.annotations.NotNull;
 import org.luaj.vm2.*;
 import org.luaj.vm2.compiler.LuaC;
+import org.luaj.vm2.lib.BaseLib;
 import org.luaj.vm2.lib.Bit32Lib;
-import org.luaj.vm2.lib.PackageLib;
+import org.luaj.vm2.lib.OneArgFunction;
 import org.luaj.vm2.lib.TableLib;
-import org.luaj.vm2.lib.jse.*;
+import org.luaj.vm2.lib.jse.JseMathLib;
+import org.luaj.vm2.lib.jse.JseStringLib;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.util.AbstractMap;
-import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
-public class ScriptManager extends SimplePreparableReloadListener< List<Map.Entry<String, Supplier<LuaTable>>> > {
+public class ScriptManager extends SimplePreparableReloadListener<Map<ResourceLocation, Supplier<LuaTable>>> {
     private static final Marker MARKER = MarkerManager.getMarker("ScriptLoader");
-    private Globals globals;
-    private final Map<String, LuaTable> scriptMap = Maps.newHashMap();
-    private final FileToIdConverter filetoidconverter;
+    private volatile Map<ResourceLocation, LuaTable> scriptMap = Map.of();
+    private final FileToIdConverter fileToIdConverter;
     private final List<LuaLibrary> libraries;
 
     public ScriptManager(FileToIdConverter converter, List<LuaLibrary> libraries) {
-        this.filetoidconverter = converter;
+        this.fileToIdConverter = converter;
         this.libraries = libraries;
     }
 
     @Override
     @NotNull
-    protected List<Map.Entry<String, Supplier<LuaTable>>> prepare(ResourceManager pResourceManager, ProfilerFiller pProfiler) {
-        // 初始化 globals
-        initGlobals();
-        // 打包加载函数，设置 globals 的 preload
-        List<Map.Entry<String, Supplier<LuaTable>>> output = new ArrayList<>();
-        for(Map.Entry<ResourceLocation, Resource> entry : filetoidconverter.listMatchingResources(pResourceManager).entrySet()) {
-            var wrappedEntry = wrapLoadingFunction(entry.getKey(), entry.getValue());
-            output.add(wrappedEntry);
-            globals.get("package").get("preload").set(wrappedEntry.getKey(), new LuaFunction() {
-                @Override
-                public LuaValue call(LuaValue modname, LuaValue env) {
-                    return wrappedEntry.getValue().get();
-                }
-            });
-        }
-        return output;
+    protected Map<ResourceLocation, Supplier<LuaTable>> prepare(ResourceManager pResourceManager, ProfilerFiller pProfiler) {
+        Map<ResourceLocation, Supplier<LuaTable>> scripts = new LinkedHashMap<>();
+        Map<String, Supplier<LuaTable>> modules = new HashMap<>();
+        Globals globals = createGlobals(modules);
+        fileToIdConverter.listMatchingResources(pResourceManager).forEach((location, resource) -> {
+            ResourceLocation id = fileToIdConverter.fileToId(location);
+            String name = id.getNamespace() + "_" + id.getPath();
+            Supplier<LuaTable> loader = moduleLoader(globals, name, resource);
+            scripts.put(id, loader);
+            // Distinct resource IDs can share the same legacy Lua import name.
+            if (modules.putIfAbsent(name, loader) != null) {
+                modules.put(name, () -> {
+                    throw new LuaError("ambiguous gun pack module '" + name + "'");
+                });
+            }
+        });
+        return scripts;
     }
 
     @Override
-    protected void apply(List<Map.Entry<String, Supplier<LuaTable>>> pObject, ResourceManager pResourceManager, ProfilerFiller pProfiler) {
-        scriptMap.clear();
-        pObject.forEach(entry -> scriptMap.put(entry.getKey(), entry.getValue().get()));
+    protected void apply(Map<ResourceLocation, Supplier<LuaTable>> scripts, ResourceManager pResourceManager, ProfilerFiller pProfiler) {
+        Map<ResourceLocation, LuaTable> loaded = new HashMap<>();
+        scripts.forEach((id, loader) -> {
+            try {
+                loaded.put(id, loader.get());
+            } catch (LuaError error) {
+                GunMod.LOGGER.warn(MARKER, "Failed to load script {}: {}", id, error.getMessage());
+            }
+        });
+        scriptMap = Map.copyOf(loaded);
     }
 
-    private Map.Entry<String, Supplier<LuaTable>> wrapLoadingFunction(ResourceLocation rawResourceLocation, Resource resource) {
-        ResourceLocation resourceLocation = filetoidconverter.fileToId(rawResourceLocation);
-        String moduleName = getModuleName(resourceLocation);
-        return new AbstractMap.SimpleEntry<>(moduleName, new Supplier<>() {
-            private LuaTable loaded = null;
+    private static Supplier<LuaTable> moduleLoader(Globals globals, String name, Resource resource) {
+        return new Supplier<>() {
+            private LuaTable loaded;
+            private boolean attempted;
+
             @Override
             public LuaTable get() {
                 if (loaded != null) {
                     return loaded;
                 }
-                try (Reader reader = resource.openAsReader()) {
-                    LuaValue chunk = globals.load(reader, moduleName);
-                    loaded = chunk.call().checktable(1);
-                    return loaded;
-                } catch (IllegalArgumentException | IOException | JsonParseException | LuaError jsonparseexception) {
-                    GunMod.LOGGER.warn(MARKER, "Failed to read script file: {}", resourceLocation);
+                if (attempted) {
+                    throw new LuaError("loop or previous error loading module '" + name + "'");
                 }
-                return null;
+                attempted = true;
+                LuaTable result;
+                try (Reader reader = resource.openAsReader()) {
+                    result = globals.load(reader, name).call().checktable();
+                } catch (IllegalArgumentException | IOException | JsonParseException error) {
+                    throw new LuaError(error);
+                }
+                loaded = result;
+                return loaded;
             }
-        });
-    }
-
-    private void initGlobals() {
-        globals = secureStandardGlobals();
-        //LuaJC.install(globals);
-        if (libraries != null) {
-            libraries.forEach(library -> library.install(globals));
-        }
-    }
-
-    private String getModuleName(ResourceLocation resourceLocation) {
-        return resourceLocation.getNamespace() + "_" + resourceLocation.getPath();
+        };
     }
 
     public LuaTable getScript(ResourceLocation id) {
-        return scriptMap.get(getModuleName(id));
+        return scriptMap.get(id);
     }
 
     private static Globals secureStandardGlobals() {
         Globals globals = new Globals();
-        globals.load(new JseBaseLib());
-        globals.load(new PackageLib());
+        globals.load(new BaseLib());
+        globals.finder = filename -> null;
+        globals.set("dofile", LuaValue.NIL);
+        globals.set("loadfile", LuaValue.NIL);
+        globals.set("load", LuaValue.NIL);
         globals.load(new Bit32Lib());
         globals.load(new TableLib());
         globals.load(new JseStringLib());
@@ -118,6 +121,26 @@ public class ScriptManager extends SimplePreparableReloadListener< List<Map.Entr
         // No LuajavaLib
         LoadState.install(globals);
         LuaC.install(globals);
+        return globals;
+    }
+
+    private Globals createGlobals(Map<String, Supplier<LuaTable>> modules) {
+        Globals globals = secureStandardGlobals();
+        if (libraries != null) {
+            libraries.forEach(library -> library.install(globals));
+        }
+        // Only resources collected for this reload may supply modules.
+        globals.set("require", new OneArgFunction() {
+            @Override
+            public LuaValue call(LuaValue arg) {
+                String name = arg.checkjstring();
+                Supplier<LuaTable> loader = modules.get(name);
+                if (loader == null) {
+                    throw new LuaError("unregistered gun pack module '" + name + "'");
+                }
+                return loader.get();
+            }
+        });
         return globals;
     }
 }

@@ -1,6 +1,5 @@
 package com.tacz.guns.event;
 
-import com.tacz.guns.api.item.IGun;
 import com.tacz.guns.block.GunDisplayCaseBlock;
 import com.tacz.guns.block.GunDisplayCaseSlotHelper;
 import com.tacz.guns.block.entity.GunDisplayCaseBlockEntity;
@@ -8,16 +7,15 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
-import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.common.util.TriState;
+import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 
 @net.neoforged.fml.common.EventBusSubscriber
 public class GunDisplayCaseInteractionEvent {
@@ -27,21 +25,19 @@ public class GunDisplayCaseInteractionEvent {
             return;
         }
         Player player = event.getEntity();
-        if (!player.isShiftKeyDown() || player.getMainHandItem().getItem() instanceof IGun) {
+        if (!player.isShiftKeyDown() || !player.getMainHandItem().isEmpty()) {
             return;
         }
-        if (!(player.getOffhandItem().getItem() instanceof IGun)) {
+        if (event.getUseBlock() != TriState.DEFAULT) {
             return;
         }
         Level level = event.getLevel();
         BlockPos pos = event.getPos();
         BlockState state = level.getBlockState(pos);
-        if (!(state.getBlock() instanceof GunDisplayCaseBlock displayCaseBlock)) {
+        if (!(state.getBlock() instanceof GunDisplayCaseBlock)) {
             return;
         }
-        event.setCancellationResult(InteractionResult.sidedSuccess(level.isClientSide()));
-        event.setCanceled(true);
-        displayCaseBlock.toggleLockFromInteraction(level, pos, state);
+        event.setUseBlock(TriState.TRUE);
     }
 
     @SubscribeEvent

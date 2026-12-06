@@ -170,9 +170,6 @@ dependencies {
     implementation(libs.dev.kosmx.player.animation.lib.forge)
 
     compileOnly(libs.net.caffeinemc.sodium.neoforge)
-    "additionalRuntimeClasspath"(libs.net.caffeinemc.sodium.neoforge) {
-        isTransitive = false
-    }
 
     compileOnly(libs.maven.modrinth.iris)
 
