@@ -223,13 +223,12 @@ public abstract class AbstractGunItem extends Item implements IGun, IAnimationIt
             }
             TimelessAPI.getCommonAmmoIndex(ammoId).ifPresent(ammoIndex -> {
                 int stackSize = ammoIndex.getStackSize();
-                int tmpAmmoCount = ammoCount;
-                int roundCount = tmpAmmoCount / (stackSize + 1);
-                for (int i = 0; i <= roundCount; i++) {
-                    int count = Math.min(tmpAmmoCount, stackSize);
+                int remaining = ammoCount;
+                while (remaining > 0) {
+                    int count = Math.min(remaining, stackSize);
                     ItemStack ammoItem = AmmoItemBuilder.create().setId(ammoId).setCount(count).build();
                     ItemHandlerHelper.giveItemToPlayer(player, ammoItem);
-                    tmpAmmoCount -= stackSize;
+                    remaining -= count;
                 }
                 setCurrentAmmoCount(gunItem, 0);
             });
