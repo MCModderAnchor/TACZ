@@ -146,7 +146,7 @@ public class GunDisplayCaseBlock extends BaseEntityBlock {
         ItemStack held = player.getItemInHand(hand);
         boolean holdingGun = held.getItem() instanceof IGun;
         if (player.isShiftKeyDown()) {
-            if (player.getMainHandItem().getItem() instanceof IGun) {
+            if (hand != InteractionHand.MAIN_HAND || !held.isEmpty()) {
                 return InteractionResult.PASS;
             }
             toggleLockFromInteraction(level, pos, state);
