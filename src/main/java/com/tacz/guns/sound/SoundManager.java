@@ -5,9 +5,9 @@ import com.tacz.guns.network.message.ServerMessageSound;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraftforge.network.PacketDistributor;
 
 public class SoundManager {
     /**
@@ -107,10 +107,22 @@ public class SoundManager {
         if (sourceEntity.level() instanceof ServerLevel serverLevel) {
             BlockPos pos = sourceEntity.blockPosition();
             ServerMessageSound soundMessage = new ServerMessageSound(sourceEntity.getId(), gunId, gunDisplayId, soundName, volume, pitch, distance);
-            serverLevel.getChunkSource().chunkMap.getPlayers(new ChunkPos(pos), false).stream()
-                    .filter(p -> p.distanceToSqr(pos.getX(), pos.getY(), pos.getZ()) < distance * distance)
-                    .filter(p -> p.getId() != sourceEntity.getId())
-                    .forEach(p -> NetworkHandler.CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), soundMessage));
+            // 枪声是全模组最高频的广播之一（自动武器每发一次），这里用普通循环，
+            // 避免每发开火创建一条流式管道、两个捕获 lambda 以及逐玩家一个 supplier。
+            double distanceSqr = (double) distance * (double) distance;
+            double centerX = pos.getX();
+            double centerY = pos.getY();
+            double centerZ = pos.getZ();
+            int sourceId = sourceEntity.getId();
+            for (ServerPlayer player : serverLevel.getChunkSource().chunkMap.getPlayers(new ChunkPos(pos), false)) {
+                if (player.getId() == sourceId) {
+                    continue;
+                }
+                if (player.distanceToSqr(centerX, centerY, centerZ) >= distanceSqr) {
+                    continue;
+                }
+                NetworkHandler.sendToClientPlayer(soundMessage, player);
+            }
         }
     }
 }
