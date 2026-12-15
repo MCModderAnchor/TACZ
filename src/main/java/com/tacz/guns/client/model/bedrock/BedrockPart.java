@@ -2,7 +2,6 @@ package com.tacz.guns.client.model.bedrock;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.math.Axis;
 import com.tacz.guns.util.RenderHelper;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectList;
@@ -18,6 +17,12 @@ import java.util.Random;
 
 @OnlyIn(Dist.CLIENT)
 public class BedrockPart {
+    /**
+     * 渲染线程独占的临时四元数：poseStack.mulPose 只读取数值，
+     * 复用可省去每骨骼每帧最多 3 次 Quaternionf 分配。
+     */
+    private static final Quaternionf ROTATION_SCRATCH = new Quaternionf();
+
     @Nullable
     public final String name;
     public final ObjectList<BedrockCube> cubes = new ObjectArrayList<>();
@@ -91,13 +96,13 @@ public class BedrockPart {
         poseStack.translate(this.offsetX, this.offsetY, this.offsetZ);
         poseStack.translate((this.x / 16.0F), (this.y / 16.0F), (this.z / 16.0F));
         if (this.zRot != 0.0F) {
-            poseStack.mulPose(Axis.ZP.rotation(this.zRot));
+            poseStack.mulPose(ROTATION_SCRATCH.rotationZ(this.zRot));
         }
         if (this.yRot != 0.0F) {
-            poseStack.mulPose(Axis.YP.rotation(this.yRot));
+            poseStack.mulPose(ROTATION_SCRATCH.rotationY(this.yRot));
         }
         if (this.xRot != 0.0F) {
-            poseStack.mulPose(Axis.XP.rotation(this.xRot));
+            poseStack.mulPose(ROTATION_SCRATCH.rotationX(this.xRot));
         }
         poseStack.mulPose(additionalQuaternion);
         poseStack.scale(xScale, yScale, zScale);
